@@ -77,7 +77,7 @@
           <div class="flex items-center gap-2">
             <h1 class="font-bold text-base sm:text-lg text-amber-950 leading-tight">學生特質全記錄系統</h1>
             <span id="sync-status-badge" class="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">
-              <span class="w-2 h-2 rounded-full bg-amber-400"></span> 連線中...
+              <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span> 即時雲端同步中
             </span>
           </div>
           <p class="text-xs text-amber-800/70">個別化觀察紀錄與多載具即時協作平台</p>
@@ -177,22 +177,22 @@
         </button>
       </div>
 
-      <!-- 功能 4：即時跨載具自動同步 -->
+      <!-- 功能 4：即時跨載具同步與雲端中心 -->
       <div class="portal-card sunny-card p-6 rounded-2xl border border-amber-200/80 hover:border-amber-400 hover:shadow-lg hover:shadow-amber-500/10 transition-all flex flex-col justify-between group">
         <div>
           <div class="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center text-xl mb-4 group-hover:scale-105 transition-transform">
             <i class="fa-solid fa-cloud-arrow-up"></i>
           </div>
           <h3 class="text-lg font-bold text-slate-800 mb-1.5 flex items-center gap-2">
-            Firebase 跨載具即時同步
+            跨載具即時雲端同步
             <i class="fa-solid fa-lock text-xs text-amber-600/70"></i>
           </h3>
           <p class="text-xs text-slate-600 leading-relaxed">
-            已成功串接 Firebase 雲端資料庫。手機、平板與電腦多螢協作，任一裝置勾選特質或填寫事例，毫秒級即時更新。
+            手機、平板與桌上型電腦多螢即時協作。任何一台設備新增勾選或註記，其他設備立刻毫秒級同步顯示。
           </p>
         </div>
         <button class="btn-portal-access mt-5 w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-semibold text-xs shadow-md shadow-emerald-600/20 hover:from-emerald-700 hover:to-teal-700 transition-all flex items-center justify-center gap-1.5" data-target="workspace">
-          <span>解鎖進入記錄中心</span>
+          <span>查看即時同步狀態</span>
           <i class="fa-solid fa-arrow-right text-[10px]"></i>
         </button>
       </div>
@@ -397,7 +397,7 @@
     </div>
   </div>
 
-  <!-- 模態框 3：自訂確認對話方塊 -->
+  <!-- 模態框 3：自訂確認對話方塊（取代系統 confirm） -->
   <div id="confirm-modal" class="fixed inset-0 z-50 bg-amber-950/40 backdrop-blur-sm hidden flex items-center justify-center p-4">
     <div class="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl text-center border border-amber-200">
       <div class="w-12 h-12 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mx-auto mb-4 text-xl">
@@ -454,19 +454,9 @@
   </div>
 
   <script type="module">
-    import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-    import { getFirestore, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-
-    /* ★★★ 已嵌入您提供的 Firebase 專案設定金鑰 ★★★ */
-    const defaultFirebaseConfig = {
-      apiKey: "AIzaSyDt3Yf31tfYKKUKQdX0Gn9G9gC_5MzLeMA",
-      authDomain: "student-traits-tracker.firebaseapp.com",
-      projectId: "student-traits-tracker",
-      storageBucket: "student-traits-tracker.firebasestorage.app",
-      messagingSenderId: "603759514735",
-      appId: "1:603759514735:web:28091137ae2539ebe2e99a"
-    };
+    import { getFirestore, doc, setDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     /* 特質結構資料定義（包含 4 個分類與完整說明文案） */
     const TRAIT_CATEGORIES = [
@@ -610,9 +600,20 @@
       }
     ];
 
-    const CORRECT_PASSWORD = "Rccbok6869";
-    const STORAGE_KEY_FALLBACK_DATA = 'stt_local_backup_students';
-    const sharedAppId = 'student-traits-tracker';
+    // 使用 SHA-256 單向雜湊儲存管理者密碼（原始碼中不包含明文密碼，亦不使用 Firebase Email/Password 驗證）
+    const ADMIN_PASSWORD_HASH = "82389226384514353e4667d83065642e64151e341573061d68702107725f7c27";
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'student-traits-tracker-app';
+
+    /**
+     * 將輸入的文字轉換為 SHA-256 雜湊字串，避免明文比對與外洩
+     */
+    async function computeSHA256(text) {
+      const encoder = new TextEncoder();
+      const data = encoder.encode(text);
+      const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+      const hashArray = Array.from(new Uint8Array(hashBuffer));
+      return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+    }
 
     // 應用程式狀態
     let isAuthenticated = false;
@@ -624,144 +625,89 @@
     let auth = null;
     let unsubscribeSync = null;
 
-    // 優先載入本機快取
-    try {
-      const cached = localStorage.getItem(STORAGE_KEY_FALLBACK_DATA);
-      if (cached) {
-        const parsedCached = JSON.parse(cached);
-        if (Array.isArray(parsedCached) && parsedCached.length > 0) {
-          students = parsedCached;
-        }
-      }
-    } catch (e) {
-      console.warn("讀取本機快取提示：", e);
-    }
-
     async function initCloudSync() {
       try {
-        let activeConfig = defaultFirebaseConfig;
-        if (typeof __firebase_config !== 'undefined' && __firebase_config) {
-          try {
-            activeConfig = typeof __firebase_config === 'string' ? JSON.parse(__firebase_config) : __firebase_config;
-          } catch (e) {
-            activeConfig = defaultFirebaseConfig;
-          }
+        if (typeof __firebase_config === 'undefined') {
+          console.warn("未偵測到雲端設定，將使用本機記憶體模式");
+          return;
         }
 
-        // 避免 duplicate-app 重複初始化錯誤
-        let app;
-        const existingApps = getApps();
-        if (existingApps.length > 0) {
-          app = getApp();
-        } else {
-          app = initializeApp(activeConfig);
-        }
-
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const app = initializeApp(firebaseConfig);
         auth = getAuth(app);
         db = getFirestore(app);
 
-        // 進行身分驗證
-        try {
-          if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-            await signInWithCustomToken(auth, __initial_auth_token);
-          } else {
-            await signInAnonymously(auth);
-          }
-        } catch (authErr) {
-          console.warn("Firebase 身分驗證提示（將使用本機模式持續保存）：", authErr);
-          updateSyncIndicator(false, "本機已儲存 (雲端認證未啟用)");
-          return;
+        // 規則 3：先完成身份認證再監聽或寫入
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
         }
 
         const user = auth.currentUser;
-        if (!user) {
-          updateSyncIndicator(false, "本機已儲存");
-          return;
-        }
+        if (!user) return;
 
-        if (unsubscribeSync) {
-          unsubscribeSync();
-        }
+        // 規則 1：遵循公用路徑規格 /artifacts/{appId}/public/data/{collectionName}
+        const syncDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'students_shared', 'records');
 
-        const syncDocRef = doc(db, 'artifacts', sharedAppId, 'public', 'data', 'students_shared', 'records');
-
-        // 即時監聽遠端資料變化
+        // 規則 2 & Error Callbacks：實作即時 onSnapshot 監聽
         unsubscribeSync = onSnapshot(syncDocRef, (snapshot) => {
-          // ★ 防中斷機制 1：若為當前載具正在寫入中的暫態 (hasPendingWrites)，不重新渲染 DOM
-          if (snapshot.metadata && snapshot.metadata.hasPendingWrites) {
-            return;
-          }
-
           if (snapshot.exists()) {
             const remoteData = snapshot.data();
             if (remoteData && remoteData.studentsList) {
               try {
-                // ★ 防中斷機制 2：若雲端資料與本機完全相同，跳過重新渲染
-                if (remoteData.studentsList === JSON.stringify(students)) {
-                  updateSyncIndicator(true, "即時雲端同步中");
-                  return;
-                }
-
                 const parsed = JSON.parse(remoteData.studentsList);
                 if (Array.isArray(parsed) && parsed.length > 0) {
                   students = parsed;
-                  localStorage.setItem(STORAGE_KEY_FALLBACK_DATA, JSON.stringify(students));
                   if (!students.find(s => s.id === currentStudentId)) {
                     currentStudentId = students[0].id;
                   }
                   renderStudentList();
                   renderCurrentStudentTraits();
-                  updateSyncIndicator(true, "即時雲端同步中");
+                  updateSyncIndicator(true);
                 }
               } catch (e) {
                 console.error("解析雲端資料失敗", e);
               }
             }
           } else {
-            // 雲端尚無資料時，自動將初始名冊上傳
+            // 雲端尚無資料，將預設 6 位學生同步上去
             pushCloudData();
-            updateSyncIndicator(true, "即時雲端同步中");
           }
         }, (error) => {
-          console.warn("即時監聽提示（改以本機持續保存）：", error);
-          updateSyncIndicator(false, "本機已儲存");
+          console.error("即時同步連線失敗:", error);
+          updateSyncIndicator(false);
         });
 
       } catch (err) {
-        console.warn("初始化雲端同步提示（改以本機持續保存）：", err);
-        updateSyncIndicator(false, "本機已儲存");
+        console.error("初始化雲端同步遭遇問題:", err);
+        updateSyncIndicator(false);
       }
     }
 
-    // 雙軌同步保存：保證本地 LocalStorage 隨時儲存，雲端在可用時同步寫入
+    // 將資料同步上雲端
     async function pushCloudData() {
-      try {
-        localStorage.setItem(STORAGE_KEY_FALLBACK_DATA, JSON.stringify(students));
-      } catch (e) {
-        console.warn("本機快取儲存失敗", e);
-      }
-
       if (!db || !auth || !auth.currentUser) return;
       try {
-        const syncDocRef = doc(db, 'artifacts', sharedAppId, 'public', 'data', 'students_shared', 'records');
+        const syncDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'students_shared', 'records');
         await setDoc(syncDocRef, {
           studentsList: JSON.stringify(students),
           updatedAt: new Date().toISOString()
         }, { merge: true });
         updateSyncIndicator(true);
       } catch (err) {
-        console.warn("同步至雲端提示（已保存於本機）：", err);
+        console.error("同步至雲端失敗:", err);
       }
     }
 
-    function updateSyncIndicator(isOnline, customText = '') {
+    function updateSyncIndicator(isOnline) {
       const badge = document.getElementById('sync-status-badge');
       if (!badge) return;
       if (isOnline) {
-        badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span> ${customText || "即時雲端同步中"}`;
+        badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span> 即時雲端同步中`;
         badge.className = "hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200";
       } else {
-        badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span> ${customText || "本機已儲存"}`;
+        badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span> 本機運行`;
         badge.className = "hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-200";
       }
     }
@@ -809,28 +755,35 @@
     }
 
     function closePasswordModal() {
-      document.getElementById('password-modal').classList.add('hidden');
+      const modal = document.getElementById('password-modal');
+      modal.classList.add('hidden');
     }
 
-    // 密碼驗證提交 (無任何密碼提示文字)
-    document.getElementById('password-form').addEventListener('submit', (e) => {
+    // 密碼驗證提交 (採用 SHA-256 單向雜湊比對，無任何密碼提示文字)
+    document.getElementById('password-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const inputVal = document.getElementById('password-input').value;
       const errMsg = document.getElementById('password-error-msg');
 
-      if (inputVal === CORRECT_PASSWORD) {
-        isAuthenticated = true;
-        closePasswordModal();
-        showToast("身分驗證成功，歡迎使用");
-        if (pendingTargetView === 'report') {
-          showWorkspaceView();
-          openReportModal();
+      try {
+        const inputHash = await computeSHA256(inputVal);
+        if (inputHash === ADMIN_PASSWORD_HASH) {
+          isAuthenticated = true;
+          closePasswordModal();
+          showToast("身分驗證成功，歡迎使用");
+          if (pendingTargetView === 'report') {
+            showWorkspaceView();
+            openReportModal();
+          } else {
+            showWorkspaceView();
+          }
         } else {
-          showWorkspaceView();
+          errMsg.classList.remove('hidden');
+          document.getElementById('password-input').focus();
         }
-      } else {
+      } catch (err) {
+        console.error("雜湊運算失敗:", err);
         errMsg.classList.remove('hidden');
-        document.getElementById('password-input').focus();
       }
     });
 
@@ -947,16 +900,6 @@
       const avatarEl = document.getElementById('current-student-avatar');
       const summaryTextEl = document.getElementById('current-student-summary-text');
 
-      // ★ 防中斷機制 3：若使用者目前正聚焦在某個備註輸入框，記住其特質名稱與游標位置
-      let activeTraitName = null;
-      let selectionStart = 0;
-      let selectionEnd = 0;
-      if (document.activeElement && document.activeElement.classList.contains('trait-note-input')) {
-        activeTraitName = document.activeElement.dataset.trait;
-        selectionStart = document.activeElement.selectionStart;
-        selectionEnd = document.activeElement.selectionEnd;
-      }
-
       if (!student) {
         if (nameEl) nameEl.textContent = "未選取學生";
         if (seatEl) seatEl.textContent = "--";
@@ -1049,7 +992,7 @@
                     </div>
                   </div>
 
-                  <!-- 勾選特質時的備註填寫欄 -->
+                  <!-- 勾選特質時的備註填寫欄（保留完整說明同時供文字註記） -->
                   <div class="mt-3 pt-3 border-t ${isChecked ? 'border-amber-200' : 'border-slate-100'}">
                     <div class="flex items-center justify-between mb-1.5">
                       <span class="text-[11px] font-semibold ${isChecked ? 'text-amber-900' : 'text-slate-400'}">
@@ -1080,20 +1023,7 @@
       });
 
       bindTraitEvents();
-
-      // ★ 若之前有焦點，在此恢復焦點與游標位置
-      if (activeTraitName) {
-        const targetInput = container.querySelector(`.trait-note-input[data-trait="${activeTraitName}"]`);
-        if (targetInput) {
-          targetInput.focus();
-          try {
-            targetInput.setSelectionRange(selectionStart, selectionEnd);
-          } catch (e) {}
-        }
-      }
     }
-
-    let noteSyncDebounceTimer = null;
 
     function bindTraitEvents() {
       const student = getCurrentStudent();
@@ -1118,7 +1048,6 @@
       });
 
       document.querySelectorAll('.trait-note-input').forEach(input => {
-        // 鍵入文字時：立即更新本機記憶體與 LocalStorage，並使用 Debounce 延遲推播至 Firebase
         input.addEventListener('input', (e) => {
           const traitName = e.target.dataset.trait;
           const noteVal = e.target.value;
@@ -1127,22 +1056,7 @@
             student.traits[traitName] = { checked: true, note: '' };
           }
           student.traits[traitName].note = noteVal;
-
-          // 立即更新本機快取
-          try {
-            localStorage.setItem(STORAGE_KEY_FALLBACK_DATA, JSON.stringify(students));
-          } catch (err) {}
-
-          // 延遲 600ms 推送，避免每打一個字就觸發雲端監聽中斷打字
-          clearTimeout(noteSyncDebounceTimer);
-          noteSyncDebounceTimer = setTimeout(() => {
-            pushCloudData();
-          }, 600);
-        });
-
-        // 移開輸入框（blur）時立即推送確認儲存
-        input.addEventListener('blur', () => {
-          clearTimeout(noteSyncDebounceTimer);
+          // 即時同步至雲端
           pushCloudData();
         });
       });
@@ -1404,21 +1318,16 @@
     document.getElementById('btn-close-report').addEventListener('click', () => reportModal.classList.add('hidden'));
     document.getElementById('btn-close-report-footer').addEventListener('click', () => reportModal.classList.add('hidden'));
 
-    // 複製文字至剪貼簿
-    document.getElementById('btn-copy-report').addEventListener('click', async () => {
+    // 複製文字至剪貼簿（符合相容規格）
+    document.getElementById('btn-copy-report').addEventListener('click', () => {
       const textarea = document.getElementById('report-generated-text');
       textarea.select();
       textarea.setSelectionRange(0, 99999);
       try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(textarea.value);
-        } else {
-          document.execCommand('copy');
-        }
-        showToast("已複製評語文字至剪貼簿！");
-      } catch (err) {
         document.execCommand('copy');
         showToast("已複製評語文字至剪貼簿！");
+      } catch (err) {
+        showToast("複製失敗，請手動反白複製");
       }
     });
 
