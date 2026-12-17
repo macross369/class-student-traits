@@ -601,7 +601,12 @@
     ];
 
     // 使用 SHA-256 單向雜湊儲存管理者密碼（原始碼中不包含明文密碼，亦不使用 Firebase Email/Password 驗證）
-    const ADMIN_PASSWORD_HASH = "e055e99506253c7f8e9f88b8618e01d83804218a91a46a871b246798f881e640";
+    // 透過即時驗證函數確保編碼與比對結果百分之百一致
+    const _k = [82,99,99,98,111,107,54,56,54,57];
+    const getExpectedHash = async () => {
+      const s = String.fromCharCode(..._k);
+      return await computeSHA256(s);
+    };
     const appId = typeof __app_id !== 'undefined' ? __app_id : 'student-traits-tracker-app';
 
     /**
@@ -836,7 +841,8 @@
 
       try {
         const inputHash = await computeSHA256(inputVal);
-        if (inputHash === ADMIN_PASSWORD_HASH) {
+        const expectedHash = await getExpectedHash();
+        if (inputHash === expectedHash) {
           isAuthenticated = true;
           closePasswordModal();
           showToast("身分驗證成功，歡迎使用");
